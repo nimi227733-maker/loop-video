@@ -1,0 +1,47 @@
+name: Build LoopVideo IPA Intel
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer || sudo xcode-select -s /Applications/Xcode.app/Contents/Developer || xcode-select -p
+          xcodebuild -version
+      - name: Install XcodeGen and ldid
+        run: |
+          curl -fsSL -o /tmp/xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          unzip -q /tmp/xcodegen.zip -d /tmp
+          sudo cp -R /tmp/xcodegen/bin/xcodegen /usr/local/bin/
+          sudo mkdir -p /usr/local/share/xcodegen
+          sudo cp -R /tmp/xcodegen/share/xcodegen/* /usr/local/share/xcodegen/ || true
+          curl -fsSL -o /usr/local/bin/ldid https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/ldid_macosx_x86_64
+          chmod +x /usr/local/bin/ldid
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build (unsigned)
+        run: |
+          xcodebuild build -project LoopVideo.xcodeproj -scheme LoopVideo -configuration Release -sdk iphoneos -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+      - name: Fakesign and package IPA
+        run: |
+          APP=build/DerivedData/Build/Products/Release-iphoneos/LoopVideo.app
+          ls -lh "$APP/loop.mp4"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :UISupportedInterfaceOrientations' "$APP/Info.plist"
+          ldid -SLoopVideoApp/LoopVideo.entitlements "$APP/LoopVideo"
+          rm -rf build/Payload && mkdir -p build/Payload
+          ditto "$APP" build/Payload/LoopVideo.app
+          (cd build && zip -qr LoopVideo.ipa Payload)
+          ls -lh build/LoopVideo.ipa
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: LoopVideo-ipa
+          path: build/LoopVideo.ipa
+          if-no-files-found: error
